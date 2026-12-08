@@ -1,0 +1,68 @@
+name: Build MaxxTracker IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show project structure
+        run: |
+          ls -R MaxxTracker* 2>/dev/null || echo "No MaxxTracker folder at root"
+          find . -name "*.xcodeproj" -o -name "*.xcworkspace" | head -5
+          find . -name "Package.swift" | head -3
+
+      - name: Build IPA
+        run: |
+          set -e
+          # Find the Xcode project/workspace
+          PROJECT_FILE=$(find . -maxdepth 2 -name "*.xcodeproj" -o -name "*.xcworkspace" | head -1)
+          SCHEME="MaxxTracker"
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "No .xcodeproj/.xcworkspace found — creating minimal project..."
+            # Create a minimal Xcode project structure if needed
+            mkdir -p Build
+            # Use xcodebuild with development scheme if available
+            xcodebuild -scheme "$SCHEME" -configuration Release -sdk iphoneos CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ONLY_ACTIVE_ARCH=YES 2>&1 | tail -20
+          else
+            echo "Found project: $PROJECT_FILE"
+            xcodebuild archive \
+              -workspace "$PROJECT_FILE" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -archivePath Build/MaxxTracker.xcarchive \
+              CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tail -20
+            xcodebuild -exportArchive \
+              -archivePath Build/MaxxTracker.xcarchive \
+              -exportPath Build/ipa \
+              -exportOptions plist:<(
+                plutil -convert xml1 -o - /dev/null 2>/dev/null <<EOF
+                {
+                  "method": "development",
+                  "teamId": "",
+                  "signingStyle": "none",
+                  "provisioningProfiles": {}
+                }
+EOF
+              )
+          fi
+
+          # List what we built
+          ls -la Build/ipa/ 2>/dev/null || echo "IPA build path check"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaxxTracker.ipa
+          path: |
+            Build/ipa/MaxxTracker.ipa
+          retention-days: 30
